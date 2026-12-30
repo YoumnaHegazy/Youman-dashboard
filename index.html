@@ -278,9 +278,28 @@ html body .tbl td{border-width:1px 0 0;padding:7px}
 .kpi b{display:block;font-size:34px;line-height:1.1;font-variant-numeric:tabular-nums}
 .kpi.lead{background:linear-gradient(135deg,#5c070c,#b4161f);border:0;color:#fff}.kpi.lead h4{color:#ffd9da}
 .wide{grid-column:span 2}
-.donut-wrap{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
-.donut{width:120px;height:120px;border-radius:50%;-webkit-mask:radial-gradient(circle,transparent 56%,#000 57%);mask:radial-gradient(circle,transparent 56%,#000 57%)}
-.legend{display:grid;gap:6px;font-size:13px;flex:1}.legend div{display:flex;gap:8px;align-items:center}.legend i{width:10px;height:10px;border-radius:3px}.legend span{margin-left:auto;font-weight:700}
+.panel.status{display:flex;flex-direction:column}
+.donut-wrap{flex:1;display:flex;gap:28px;align-items:center;justify-content:center;flex-wrap:wrap}
+.donut{position:relative;width:164px;height:164px;flex:none}
+.donut svg{width:100%;height:100%;transform:rotate(-90deg);overflow:visible}
+.donut .seg{fill:none;stroke-width:16;stroke-dasharray:var(--len) 100;stroke-dashoffset:calc(var(--from) * -1);cursor:pointer;transition:stroke-width .2s,opacity .2s}
+.donut .seg.on{stroke-width:22}.donut-wrap.picking .seg:not(.on){opacity:.35}
+.donut-wrap.draw .seg{animation:donut-draw calc(var(--share) * 9ms) linear calc(var(--from) * 9ms) backwards}
+@keyframes donut-draw{from{stroke-dasharray:0 100}}
+.hole{position:absolute;inset:30px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;pointer-events:none}
+.hole b{font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums}.hole small{font-size:11px;line-height:1.3;color:var(--sub)}
+.legend{display:grid;gap:4px;font-size:13px;justify-items:stretch}
+.legend button{display:flex;align-items:center;gap:8px;min-height:32px;padding:4px 12px;border:1px solid transparent;border-radius:8px;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer;transition:background-color .2s,border-color .2s,opacity .2s}
+.legend i{width:10px;height:10px;border-radius:3px;flex:none}.legend b{font-variant-numeric:tabular-nums}
+.legend button.on{background:var(--chip);border-color:var(--border)}.donut-wrap.picking .legend button:not(.on){opacity:.55}
+.legend button:focus-visible,.c-month:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+html body #home .client-card .meta-row{align-items:center}
+.c-month{width:auto!important;flex:none;font:600 11.5px inherit;font-family:inherit;color:var(--text);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:4px 6px;min-height:28px;cursor:pointer}
+.c-month:hover{border-color:var(--accent)}.c-month option{background:var(--bg);color:var(--text)}
+.client-card .progress-bar{transition:width .5s cubic-bezier(.2,.7,.2,1)}
+.c-count.swap{animation:count-in .35s ease-out}
+@keyframes count-in{from{opacity:0;transform:translateY(4px)}}
+@media (prefers-reduced-motion:reduce){.donut-wrap.draw .seg,.c-count.swap{animation:none}.donut .seg,.client-card .progress-bar{transition:none}}
 .hbar{display:grid;grid-template-columns:90px 1fr 32px;gap:10px;align-items:center;font-size:12.5px;margin-bottom:8px}
 .hbar s{display:block;height:9px;background:var(--chip);border-radius:9px;overflow:hidden;text-decoration:none}.hbar s i{display:block;height:100%}
 .hbar span:last-child{text-align:right;font-weight:700}
@@ -543,16 +562,14 @@ function renderHome(){
     html += `<div class="client-grid">` + c.clients.map((cl,j)=>{
       if(isDel(activeCompany,j)) return '';
       const ov = getFieldOverrides(activeCompany,j);
-      const mIdx = currentMonthIndex(cl, effectiveValue(cl,ov,'contractDate'));
-      const agg = monthStats(cl,activeCompany,j,mIdx);
-      const pct = agg && agg[0]? Math.round(agg[5]/agg[0]*100):0;
+      const nums = cardNumbers(activeCompany,j);
       const dName = effectiveValue(cl,ov,'name'), dStatus = effectiveValue(cl,ov,'status');
       return `<div class="client-card" onclick="openClient(${activeCompany},${j})">
         <button class="icon-btn card-del" title="Delete client" onclick="event.stopPropagation();deleteClient(${activeCompany},${j})">✕</button>
         <div class="name">${esc(dName)}</div>
         <span class="badge" style="background:${clientStatusStyle(dStatus).bg};color:${clientStatusStyle(dStatus).color}">${esc(dStatus)}</span>
-        <div class="progress-wrap"><div class="progress-bar" style="width:${pct}%"></div></div>
-        <div class="meta-row"><span>${agg? agg[5]+'/'+agg[0]+' tasks':'No plan yet'}</span><span>Month ${mIdx+1}</span></div>
+        <div class="progress-wrap"><div class="progress-bar" style="width:${nums.pct}%"></div></div>
+        <div class="meta-row"><span class="c-count" aria-live="polite">${nums.text}</span>${monthPicker(activeCompany,j)}</div>
       </div>`;
     }).join('') + `</div>`;
   }
@@ -561,6 +578,25 @@ function renderHome(){
 }
 
 function selectCompany(i){ activeCompany=i; renderHome(); }
+
+const cardMonth=new Map();
+const planMonthOf=(ci,cj)=>currentMonthIndex(companies[ci].clients[cj],effectiveValue(companies[ci].clients[cj],getFieldOverrides(ci,cj),'contractDate'));
+const shownMonth=(ci,cj)=>cardMonth.get(ci+'-'+cj)??planMonthOf(ci,cj);
+function cardNumbers(ci,cj){
+  const s=monthStats(companies[ci].clients[cj],ci,cj,shownMonth(ci,cj)), any=!!(s&&s[0]);
+  return {text:any?s[5]+'/'+s[0]+' tasks':'No tasks', pct:any?Math.round(s[5]/s[0]*100):0};
+}
+function monthPicker(ci,cj){
+  const now=planMonthOf(ci,cj), sel=shownMonth(ci,cj);
+  return `<span class="c-pick" onclick="event.stopPropagation()"><select class="c-month" aria-label="Month shown on this card" onchange="pickMonth(${ci},${cj},+this.value)">${Array.from({length:12},(_,i)=>`<option value="${i}" ${i===sel?'selected':''}>Month ${i+1}${i===now?' (current)':''}</option>`).join('')}</select></span>`;
+}
+function pickMonth(ci,cj,mi){ cardMonth.set(ci+'-'+cj,mi); refreshCard(ci,cj); }
+function refreshCard(ci,cj){
+  const card=document.querySelector(`.client-card[onclick="openClient(${ci},${cj})"]`); if(!card) return;
+  const n=cardNumbers(ci,cj), count=card.querySelector('.c-count');
+  card.querySelector('.progress-bar').style.width=n.pct+'%';
+  if(count.textContent!==n.text){ count.textContent=n.text; count.classList.remove('swap'); void count.offsetWidth; count.classList.add('swap'); }
+}
 
 // ---- Editable profile fields (every option can be edited) ----
 const FIELD_DEFS = [
@@ -625,6 +661,7 @@ function saveFields(ci,cj){
 
 function openClient(ci,cj){
   const cl = companies[ci].clients[cj];
+  activeMonthIndex = shownMonth(ci,cj);
   const fieldsHtml = renderFieldsView(cl,ci,cj);
   const ov = getFieldOverrides(ci,cj);
   const dName = effectiveValue(cl,ov,'name'), dStatus = effectiveValue(cl,ov,'status');
@@ -961,7 +998,7 @@ function aggregateStats(cl){
   cl.months.forEach((m,mi)=>{ const s=monthStats(cl,ci,cj,mi); if(s){ any=true; s.forEach((v,i)=>agg[i]+=v); } });
   return any?agg:null;
 }
-function refreshPlan(ci,cj){ const el=document.getElementById('plan'); if(el) el.outerHTML=renderMonths(companies[ci].clients[cj],ci,cj); }
+function refreshPlan(ci,cj){ const el=document.getElementById('plan'); if(el) el.outerHTML=renderMonths(companies[ci].clients[cj],ci,cj); refreshCard(ci,cj); }
 function touched(id){ const [ci,cj,mi]=id.split('-'); try{ localStorage.removeItem(`mstats:${ci}-${cj}-${mi}`); }catch(e){} refreshPlan(+ci,+cj); }
 function setTaskStatus(id,key){ try{ localStorage.setItem('taskstatus:'+id,key); }catch(e){} touched(id); }
 function deleteTask(id){ if(confirm('Delete this task?')){ lsSet('taskedit:'+id,{deleted:true}); touched(id); } }
@@ -1235,7 +1272,7 @@ Object.values(draw).forEach(f=>f());
   function apply(){
     home.querySelectorAll('.client-card').forEach(c=>{
       const b=c.querySelector('.badge'), s=b?b.textContent.trim():'';
-      c.style.display=(c.textContent.toLowerCase().includes(q)&&(!st||s===st))?'':'none';
+      c.style.display=([...c.querySelectorAll('.name,.c-head small,.c-tags,.c-am,.c-count')].map(e=>e.textContent).join(' ').toLowerCase().includes(q)&&(!st||s===st))?'':'none';
     });
     home.querySelectorAll('.bar button[data-s]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===st));
   }
@@ -1287,16 +1324,47 @@ Object.values(draw).forEach(f=>f());
     const L=all(), count=(k)=>L.reduce((o,x)=>(o[x[k]||'Other']=(o[x[k]||'Other']||0)+1,o),{});
     const st=count('status'), pf=Object.entries(count('platform')).sort((a,b)=>b[1]-a[1]).slice(0,5);
     let done=0,tot=0; L.forEach(x=>{ const s=monthStats(x.cl,x.ci,x.cj,currentMonthIndex(x.cl,x.v('contractDate'))); if(s){ tot+=s[0]; done+=s[5]; } });
-    let at=0; const slices=[], legend=Object.entries(st).map(([k,n])=>{ const col=clientStatusStyle(k).color, from=at; at+=n/L.length*100; slices.push(col+' '+from+'% '+at+'%'); return '<div><i style="background:'+col+'"></i>'+esc(k)+'<span>'+n+'</span></div>'; }).join('');
     const kpi=(h,v,cls)=>panel('kpi '+(cls||''),h,'<b>'+v+'</b>');
     const max=Math.max(...companies.map(liveCount));
     const d=document.createElement('div'); d.className='dash';
     d.innerHTML=kpi('Total clients',L.length,'lead')+kpi('Active clients',st.Active||0)+kpi('Lost clients',st.Lose||0)+kpi('Tasks completed this month',(tot?Math.round(done/tot*100):0)+'%')
-      +panel('wide','Client status','<div class="donut-wrap"><div class="donut" style="background:conic-gradient('+slices.join(',')+')"></div><div class="legend">'+legend+'</div></div>')
+      +panel('wide status','Client status',donut(Object.entries(st),L.length))
       +panel('','Clients by company',companies.map(c=>bar(c.name,liveCount(c),max,c.color)).join(''))
       +panel('','Top platforms',pf.map(([k,n])=>bar(k,n,pf[0][1],'var(--accent)')).join(''));
+    wireDonut(d,L.length);
     return d;
   }
+  // donut: each status is one arc of a circle whose length is 100
+  let drawPending=true;
+  function donut(entries,total){
+    let at=0;
+    const arcs=entries.map(([k,n],i)=>{ const share=total?n/total*100:0, from=at; at+=share;
+      return '<circle class="seg" data-i="'+i+'" r="46" cx="60" cy="60" pathLength="100" style="stroke:'+clientStatusStyle(k).color+';--len:'+Math.max(share-(entries.length>1?.8:0),.1)+';--from:'+from+';--share:'+share+'"></circle>'; }).join('');
+    const rows=entries.map(([k,n],i)=>'<button type="button" data-i="'+i+'" data-k="'+esc(k)+'" data-n="'+n+'" aria-pressed="false"><i style="background:'+clientStatusStyle(k).color+'"></i>'+esc(k)+'<b>'+n+'</b></button>').join('');
+    return '<div class="donut-wrap"><div class="donut"><svg viewBox="0 0 120 120" aria-hidden="true">'+arcs+'</svg><div class="hole" aria-live="polite"><b></b><small></small></div></div><div class="legend">'+rows+'</div></div>';
+  }
+  function wireDonut(d,total){
+    const wrap=d.querySelector('.donut-wrap'), num=wrap.querySelector('.hole b'), cap=wrap.querySelector('.hole small'); let pinned=null;
+    const show=i=>{
+      const row=i===null?null:wrap.querySelector('.legend [data-i="'+i+'"]');
+      num.textContent=row?row.dataset.n:total;
+      cap.textContent=row?Math.round(row.dataset.n/total*100)+'% '+row.dataset.k:(total===1?'client':'clients');
+      wrap.classList.toggle('picking',i!==null);
+      wrap.querySelectorAll('[data-i]').forEach(e=>e.classList.toggle('on',e.dataset.i===i));
+    };
+    wrap.querySelectorAll('[data-i]').forEach(e=>{
+      const i=e.dataset.i;
+      e.addEventListener('pointerenter',ev=>{ if(ev.pointerType==='mouse') show(i); });
+      e.addEventListener('pointerleave',ev=>{ if(ev.pointerType==='mouse') show(pinned); });
+      e.addEventListener('focus',()=>show(i)); e.addEventListener('blur',()=>show(pinned));
+      e.addEventListener('click',()=>{ pinned=pinned===i?null:i; show(pinned);
+        wrap.querySelectorAll('.legend button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.i===pinned)); });
+    });
+    show(null);
+    // draw in once, after the welcome screen is gone
+    if(drawPending&&!document.getElementById('intro')){ drawPending=false; wrap.classList.add('draw'); }
+  }
+  document.querySelector('#intro button')?.addEventListener('click',()=>{ drawPending=false; home.querySelector('.donut-wrap')?.classList.add('draw'); });
   function enrich(){
     const tabs=home.querySelector(':scope>.companies'); if(!tabs) return;
     if(!home.querySelector('.dash')) home.prepend(dash());
