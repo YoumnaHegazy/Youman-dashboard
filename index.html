@@ -404,6 +404,7 @@ html body main>.view:not(#home) .tbl td{padding:10px}
 }
 @media (prefers-reduced-motion:reduce){#gate *{animation:none!important;transition:none!important}}
 </style>
+<style id="plan-css">.plan-row{flex-wrap:wrap;justify-content:flex-start;gap:4px 12px}#clientProfile>.plan-row{margin:0 0 10px;font-weight:700}</style>
 </head>
 <body>
 <template id="app"><div id="intro" role="dialog" aria-modal="true" aria-labelledby="intro-t"><video muted loop playsinline autoplay></video><div class="veil"></div><div class="txt"><h2 id="intro-t">Welcome</h2><p>SEO Client Management Dashboard</p><button type="button">Enter dashboard</button></div></div>
@@ -487,23 +488,63 @@ function submitAddClient(ci){
   const website = document.getElementById('af-website-'+ci).value.trim();
   const am = document.getElementById('af-am-'+ci).value.trim();
   const status = document.getElementById('af-status-'+ci).value;
-  const arr = new Array(17).fill("");
-  arr[1]=name; arr[2]=website; arr[4]=status; arr[6]=am;
-  const newClient = mk(arr);
-  companies[ci].clients.push(newClient);
-  persistAddedClient(ci,newClient);
+  const contractDate = document.getElementById('af-date-'+ci).value;
+  if(!parseDate(contractDate)){ alert('Please pick the contract date.'); return; }
+  const month = document.getElementById('af-month-'+ci).value;
+  newClient(ci,{name,website,status,accountManager:am,contractDate,planMonth:month==='auto'?'':month});
   toggleAddForm(ci);
   renderHome();
 }
 
-// ---- Current plan month for a client (based on contract date vs today) ----
-function currentMonthIndex(cl, contractDate){
-  const d = Date.parse(contractDate || cl.contractDate || '');
-  if(isNaN(d)) return 0;
-  const start = new Date(d), now = new Date();
-  let m = (now.getFullYear()-start.getFullYear())*12 + (now.getMonth()-start.getMonth());
-  if(now.getDate() < start.getDate()) m -= 1;
-  return Math.min(11, Math.max(0, m));
+// ---- plan month: one function for cards, client page, team stats and Save month ----
+const MONTHS_EN=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+// accepts 2026-09-21, 21/09/2026 (day first), 21 Sep 2026, Sep 21, 2026; anything else is unreadable
+function parseDate(v){
+  const t=String(v||'').trim(), mon=n=>MONTHS_EN.indexOf(n.slice(0,3).toLowerCase())+1;
+  let m, y, mo, d;
+  if(m=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/)) [y,mo,d]=[+m[1],+m[2],+m[3]];
+  else if(m=t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/)) [d,mo,y]=[+m[1],+m[2],+m[3]];
+  else if(m=t.match(/^(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?,?[\s-]+(\d{4})$/)) [d,mo,y]=[+m[1],mon(m[2]),+m[3]];
+  else if(m=t.match(/^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$/)) [mo,d,y]=[mon(m[1]),+m[2],+m[3]];
+  else return null;
+  const out=new Date(y,mo-1,d);
+  return out.getFullYear()===y&&out.getMonth()===mo-1&&out.getDate()===d?out:null;
+}
+const isoDate=d=>d?d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'):'';
+const showDate=d=>d.getDate()+' '+MONTHS_EN[d.getMonth()].replace(/^./,c=>c.toUpperCase())+' '+d.getFullYear();
+const plural=n=>n+' month'+(n===1?'':'s');
+// whole months from start to today; a start on the 31st completes a month on the last day of a shorter month
+function monthsSince(start,today){
+  const n=(today.getFullYear()-start.getFullYear())*12+today.getMonth()-start.getMonth();
+  const last=new Date(today.getFullYear(),today.getMonth()+1,0).getDate();
+  return today.getDate()<Math.min(start.getDate(),last)?n-1:n;
+}
+function planCalc(dateValue,manualValue,today){
+  const t=new Date(today.getFullYear(),today.getMonth(),today.getDate());
+  const start=parseDate(dateValue), manual=/^([1-9]|1[0-2])$/.test(String(manualValue||'').trim())?+manualValue:0;
+  const future=!!start&&start>t, elapsed=start&&!future?monthsSince(start,t):null;
+  const ended=!manual&&elapsed!==null&&elapsed>=12;
+  const month=manual||(elapsed===null?null:Math.min(12,elapsed+1));
+  const lines=[];
+  if(month!==null&&!ended) lines.push('Month '+month+' of 12'+(manual?' (manual)':''));
+  if(future) lines.push('Starts '+showDate(start));
+  if(!start) lines.push('Set contract date');
+  if(elapsed!==null) lines.push('With us: '+plural(elapsed));
+  if(ended) lines.push(elapsed===12?'Plan ended this month':'Plan ended '+plural(elapsed-12)+' ago');
+  else if(month!==null) lines.push(plural(13-month)+' left');
+  // index: the plan tab to open and count; number: what Save month records (null when there is none yet)
+  return {index:month===null?0:month-1, number:month, manual:!!manual, lines};
+}
+function planInfo(cl,ci,cj){
+  const ov=getFieldOverrides(ci,cj);
+  return planCalc(effectiveValue(cl,ov,'contractDate'),effectiveValue(cl,ov,'planMonth'),new Date());
+}
+const planRow=p=>'<div class="meta-row plan-row">'+p.lines.map(l=>'<span>'+esc(l)+'</span>').join('')+'</div>';
+const monthOptions=v=>['<option value="auto">Auto (from contract date)</option>'].concat(Array.from({length:12},(_,i)=>'<option value="'+(i+1)+'"'+(String(v)===String(i+1)?' selected':'')+'>'+(i+1)+'</option>')).join('');
+function newClient(ci,fields){
+  const a=new Array(17).fill(''), cl=mk(a);
+  Object.assign(cl,fields);
+  companies[ci].clients.push(cl); persistAddedClient(ci,cl);
 }
 
 // ---- Aggregate stats across all 12 months (for card + summary) ----
@@ -526,6 +567,8 @@ function renderHome(){
       <div class="field"><label>Client Name</label><input id="af-name-${activeCompany}" class="task-note-input"></div>
       <div class="field"><label>Website Link</label><input id="af-website-${activeCompany}" class="task-note-input"></div>
       <div class="field"><label>Account Manager</label><input id="af-am-${activeCompany}" class="task-note-input"></div>
+      <div class="field"><label>Contract Date *</label><input type="date" required id="af-date-${activeCompany}" class="task-note-input"></div>
+      <div class="field"><label>Current plan month (optional)</label><select id="af-month-${activeCompany}" class="task-note-input">${monthOptions('')}</select></div>
       <div class="field"><label>Status</label>
         <select id="af-status-${activeCompany}" class="task-status-select" style="width:100%">
           ${CLIENT_STATUS_OPTIONS.map(o=>`<option value="${o.key}">${o.key}</option>`).join('')}
@@ -543,7 +586,7 @@ function renderHome(){
     html += `<div class="client-grid">` + c.clients.map((cl,j)=>{
       if(isDel(activeCompany,j)) return '';
       const ov = getFieldOverrides(activeCompany,j);
-      const mIdx = currentMonthIndex(cl, effectiveValue(cl,ov,'contractDate'));
+      const plan = planInfo(cl,activeCompany,j), mIdx = plan.index;
       const agg = monthStats(cl,activeCompany,j,mIdx);
       const pct = agg && agg[0]? Math.round(agg[5]/agg[0]*100):0;
       const dName = effectiveValue(cl,ov,'name'), dStatus = effectiveValue(cl,ov,'status');
@@ -552,7 +595,7 @@ function renderHome(){
         <div class="name">${esc(dName)}</div>
         <span class="badge" style="background:${clientStatusStyle(dStatus).bg};color:${clientStatusStyle(dStatus).color}">${esc(dStatus)}</span>
         <div class="progress-wrap"><div class="progress-bar" style="width:${pct}%"></div></div>
-        <div class="meta-row"><span>${agg? agg[5]+'/'+agg[0]+' tasks':'No plan yet'}</span><span>Month ${mIdx+1}</span></div>
+        <div class="meta-row"><span>${agg? agg[5]+'/'+agg[0]+' tasks':'No plan yet'}</span></div>${planRow(plan)}
       </div>`;
     }).join('') + `</div>`;
   }
@@ -567,7 +610,7 @@ const FIELD_DEFS = [
   ["agent","Agent"],["name","Client Name"],["website","Website Link"],["code","Client Code"],
   ["status","Client Status"],["whatsapp","WhatsApp Group"],["accountManager","Account Manager"],
   ["socialMedia","Social Media"],["mediaBuyer","Media Buyer"],["email","Email"],
-  ["platformAccess","Platform Access"],["contractDate","Contract Date"],["packageType","Package Type"],
+  ["platformAccess","Platform Access"],["contractDate","Contract Date"],["planMonth","Current plan month"],["packageType","Package Type"],
   ["drive","Drive"],["platformType","Platform Type"],
   ["caseStudy","Case Study Link"],["reportsWeekly","Weekly Report Link"],["reportsMonthly","Monthly Report Link"],["brief","Brief / Notes"],
 ];
@@ -583,7 +626,9 @@ function effectiveValue(cl,ov,key){
 function renderFieldsView(cl,ci,cj){
   const ov = getFieldOverrides(ci,cj);
   return FIELD_DEFS.map(([key,label])=>{
-    const v = effectiveValue(cl,ov,key);
+    let v = effectiveValue(cl,ov,key);
+    if(key==='contractDate'){ const d=parseDate(v); v=d?showDate(d):(v&&v!=='-'?v+' (set contract date)':'Set contract date'); }
+    if(key==='planMonth') v=planInfo(cl,ci,cj).manual?v+' (manual)':'Auto';
     return `<div class="field"><label>${label}</label><div>${isLink(v)?`<a href="${v}" target="_blank">${esc(v)}</a>`:esc(v)}</div></div>`;
   }).join('');
 }
@@ -591,6 +636,11 @@ function renderFieldsEdit(cl,ci,cj){
   const ov = getFieldOverrides(ci,cj);
   return FIELD_DEFS.map(([key,label])=>{
     const v = effectiveValue(cl,ov,key);
+    if(key==='contractDate'){
+      const d=parseDate(v), bad=!d&&v&&v!=='-'?`<span class="hint">Saved value: ${esc(v)}</span>`:'';
+      return `<div class="field"><label>${label}</label><input type="date" class="field-edit-input task-note-input" data-key="contractDate" value="${isoDate(d)}">${bad}</div>`;
+    }
+    if(key==='planMonth') return `<div class="field"><label>${label}</label><select class="field-edit-input task-note-input" data-key="planMonth">${monthOptions(v)}</select></div>`;
     if(key==='status'){
       const opts = CLIENT_STATUS_OPTIONS.map(o=>`<option value="${o.key}" ${o.key===v?'selected':''}>${o.key}</option>`).join('');
       return `<div class="field"><label>${label}</label><select class="field-edit-input task-status-select" style="width:100%" data-key="status">${opts}</select></div>`;
@@ -613,18 +663,25 @@ function cancelEditMode(ci,cj){
 function saveFields(ci,cj){
   const grid = document.getElementById('fieldsGrid');
   const ov = getFieldOverrides(ci,cj);
-  grid.querySelectorAll('.field-edit-input').forEach(inp=>{ ov[inp.dataset.key]=inp.value; });
+  grid.querySelectorAll('.field-edit-input').forEach(inp=>{
+    const k=inp.dataset.key;
+    if(k==='contractDate'){ // keep the saved text unless a different day was picked
+      if(!inp.value||inp.value===isoDate(parseDate(effectiveValue(companies[ci].clients[cj],ov,k)))) return;
+    }
+    ov[k]=inp.value;
+  });
   setFieldOverrides(ci,cj,ov);
   const cl = companies[ci].clients[cj];
   grid.innerHTML = renderFieldsView(cl,ci,cj);
   document.getElementById('editToggleBtn').style.display='inline-flex';
   document.getElementById('saveFieldsBtn').style.display='none';
   document.getElementById('cancelFieldsBtn').style.display='none';
-  renderHome();
+  renderHome(); openClient(ci,cj);
 }
 
 function openClient(ci,cj){
   const cl = companies[ci].clients[cj];
+  const plan = planInfo(cl,ci,cj); activeMonthIndex = plan.index;
   const fieldsHtml = renderFieldsView(cl,ci,cj);
   const ov = getFieldOverrides(ci,cj);
   const dName = effectiveValue(cl,ov,'name'), dStatus = effectiveValue(cl,ov,'status');
@@ -639,6 +696,7 @@ function openClient(ci,cj){
         <button id="cancelFieldsBtn" class="btn-back" style="display:none;margin:0" onclick="cancelEditMode(${ci},${cj})">Cancel</button>
       </div>
     </div>
+    ${planRow(plan)}
     <div class="grid2" id="fieldsGrid">${fieldsHtml}</div>
     ${renderMonths(cl,ci,cj)}
   `;
@@ -961,7 +1019,14 @@ function aggregateStats(cl){
   cl.months.forEach((m,mi)=>{ const s=monthStats(cl,ci,cj,mi); if(s){ any=true; s.forEach((v,i)=>agg[i]+=v); } });
   return any?agg:null;
 }
-function refreshPlan(ci,cj){ const el=document.getElementById('plan'); if(el) el.outerHTML=renderMonths(companies[ci].clients[cj],ci,cj); }
+function refreshPlan(ci,cj){ const el=document.getElementById('plan'); if(el) el.outerHTML=renderMonths(companies[ci].clients[cj],ci,cj); refreshCard(ci,cj); }
+function refreshCard(ci,cj){
+  const card=document.querySelector(`.client-card[onclick="openClient(${ci},${cj})"]`); if(!card) return;
+  const s=monthStats(companies[ci].clients[cj],ci,cj,planInfo(companies[ci].clients[cj],ci,cj).index);
+  card.querySelector('.progress-bar').style.width=(s&&s[0]?Math.round(s[5]/s[0]*100):0)+'%';
+  card.querySelector('.meta-row:not(.plan-row) span').textContent=s?s[5]+'/'+s[0]+' tasks':'No plan yet';
+  if(window.refreshDash) window.refreshDash();
+}
 function touched(id){ const [ci,cj,mi]=id.split('-'); try{ localStorage.removeItem(`mstats:${ci}-${cj}-${mi}`); }catch(e){} refreshPlan(+ci,+cj); }
 function setTaskStatus(id,key){ try{ localStorage.setItem('taskstatus:'+id,key); }catch(e){} touched(id); }
 function deleteTask(id){ if(confirm('Delete this task?')){ lsSet('taskedit:'+id,{deleted:true}); touched(id); } }
@@ -1097,7 +1162,7 @@ function goProfile(ci,cj){
   document.querySelector('nav.tabs button[data-tab="home"]').click();
   activeCompany=ci;
   const cl=companies[ci].clients[cj];
-  activeMonthIndex=currentMonthIndex(cl,effectiveValue(cl,getFieldOverrides(ci,cj),'contractDate')); renderHome(); openClient(ci,cj);
+  renderHome(); openClient(ci,cj);
 }
 
 loadAddedClients();
@@ -1184,7 +1249,7 @@ function loss(){
       return `<tr><td><b>${esc(cName(ci,cj))}</b></td><td><input type="checkbox" ${r.report?'checked':''} ${on('report')}></td>
       <td><select class="task-note-input" ${on('status')}>${['—','Renewal','Loss'].map(o=>`<option ${o===r.status?'selected':''}>${o}</option>`).join('')}</select></td>
       <td><input class="task-note-input" dir="auto" value="${att(r.reason)}" ${on('reason')}></td><td><button class="icon-btn" title="Delete client" onclick="opsDelClient(${ci},${cj})">✕</button></td></tr>`;}).join('')}</table></div>
-    <div class="row-actions"><input class="task-note-input" style="width:220px" dir="auto" id="lc-${ci}" placeholder="New client name"><button class="btn-back" onclick="opsAddClient(${ci})">+ Add client</button></div>`);
+    <div class="row-actions"><input class="task-note-input" style="width:220px" dir="auto" id="lc-${ci}" placeholder="New client name"><input type="date" class="task-note-input" style="width:160px" id="ld-${ci}" aria-label="Contract date" title="Contract date (required)"><select class="task-note-input" style="width:auto" id="lm-${ci}" aria-label="Current plan month">${monthOptions('')}</select><button class="btn-back" onclick="opsAddClient(${ci})">+ Add client</button></div>`);
 }
 const draw={
   perm:()=>page('perm','Permissions',ci=>grid('perm',ci)+permExtra(ci)),
@@ -1210,8 +1275,9 @@ window.opsCancel=(ci,i)=>{
 window.opsDelClient=(ci,cj)=>{ deleteClient(ci,cj); loss(); };
 window.opsAddClient=ci=>{
   const name=document.getElementById('lc-'+ci).value.trim(); if(!name) return alert('Please enter a client name.');
-  const a=new Array(17).fill(''); a[1]=name; const cl=mk(a);
-  companies[ci].clients.push(cl); persistAddedClient(ci,cl); renderHome(); renderReports(); renderCases(); loss();
+  const contractDate=document.getElementById('ld-'+ci).value, month=document.getElementById('lm-'+ci).value;
+  if(!parseDate(contractDate)) return alert('Please pick the contract date.');
+  newClient(ci,{name,contractDate,planMonth:month==='auto'?'':month}); renderHome(); renderReports(); renderCases(); loss();
 };
 window.opsSite=(name,i)=>{ const t=getAssignments(); if(i<0){
     const v=k=>document.getElementById(k).value.trim(), id=-i-1, n=v('sn-'+id), l=v('sl-'+id); if(!n) return alert('Please enter a client name.');
@@ -1286,7 +1352,7 @@ Object.values(draw).forEach(f=>f());
   function dash(){
     const L=all(), count=(k)=>L.reduce((o,x)=>(o[x[k]||'Other']=(o[x[k]||'Other']||0)+1,o),{});
     const st=count('status'), pf=Object.entries(count('platform')).sort((a,b)=>b[1]-a[1]).slice(0,5);
-    let done=0,tot=0; L.forEach(x=>{ const s=monthStats(x.cl,x.ci,x.cj,currentMonthIndex(x.cl,x.v('contractDate'))); if(s){ tot+=s[0]; done+=s[5]; } });
+    let done=0,tot=0; L.forEach(x=>{ const s=monthStats(x.cl,x.ci,x.cj,planInfo(x.cl,x.ci,x.cj).index); if(s){ tot+=s[0]; done+=s[5]; } });
     let at=0; const slices=[], legend=Object.entries(st).map(([k,n])=>{ const col=clientStatusStyle(k).color, from=at; at+=n/L.length*100; slices.push(col+' '+from+'% '+at+'%'); return '<div><i style="background:'+col+'"></i>'+esc(k)+'<span>'+n+'</span></div>'; }).join('');
     const kpi=(h,v,cls)=>panel('kpi '+(cls||''),h,'<b>'+v+'</b>');
     const max=Math.max(...companies.map(liveCount));
@@ -1320,6 +1386,7 @@ Object.values(draw).forEach(f=>f());
       bar_.appendChild(b);
     }
   }
+  window.refreshDash=()=>home.querySelector('.dash')?.replaceWith(dash());
   new MutationObserver(enrich).observe(home,{childList:true}); enrich();
 })();
 </script>
@@ -1382,8 +1449,8 @@ function snapshot(month){
   companies.forEach((c,ci)=>c.clients.forEach((cl,cj)=>{
     if(isDel(ci,cj)) return;
     const ov=getFieldOverrides(ci,cj), v=k=>String(effectiveValue(cl,ov,k)||''), key=ci+'-'+cj, r=loss[key]||{};
-    const pm=currentMonthIndex(cl,v('contractDate')), s=monthStats(cl,ci,cj,pm)||[0,0,0,0,0,0];
-    recs.push({month,client_key:key,company:c.name,name:v('name'),status:v('status'),renewal:r.status||'',reason:r.reason||'',plan_month:pm+1,total:s[0],completed:s[5],saved_at:at,
+    const plan=planInfo(cl,ci,cj), pm=plan.index, s=monthStats(cl,ci,cj,pm)||[0,0,0,0,0,0];
+    recs.push({month,client_key:key,company:c.name,name:v('name'),status:v('status'),renewal:r.status||'',reason:r.reason||'',plan_month:plan.number,total:s[0],completed:s[5],saved_at:at,
       data:{website:v('website'),accountManager:v('accountManager'),packageType:v('packageType'),platform:v('platformType'),contractDate:v('contractDate'),stats:s}});
     cl.months.forEach((m,mi)=>getTasks(cl,ci,cj,mi).forEach((x,n)=>{ const t=x.task;
       tasks.push({month,client_key:key,plan_month:mi+1,task_no:n+1,title:t[0],status:getTaskStatusKey(x.id,t[1]),due:t[2],priority:t[3],category:t[4],dept:t[5],details:t[6],link:t[7],note:getTaskNote(x.id),saved_at:at});
