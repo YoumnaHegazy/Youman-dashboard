@@ -1100,21 +1100,32 @@ async function deleteCaseFile(i){
   const {error}=await bucket().remove([f.path]); if(error) alert('Could not delete the file: '+error.message);
   renderCases();
 }
+// removing from case studies hides the client here only; everywhere else it stays
+const caseHidden=(ci,cj)=>!!lsGet(`caseHidden:${ci}-${cj}`,false);
+function hideCase(ci,cj){
+  if(!confirm(`Remove "${cName(ci,cj)}" from Case Studies only? The client stays everywhere else.`)) return;
+  lsSet(`caseHidden:${ci}-${cj}`,true); renderCases();
+}
+function showCase(ci,cj){ localStorage.removeItem(`caseHidden:${ci}-${cj}`); renderCases(); }
+function removedCases(c,ci){
+  const list=c.clients.map((x,cj)=>!isDel(ci,cj)&&caseHidden(ci,cj)?`<button type="button" class="btn-back" style="margin:0" onclick="showCase(${ci},${cj})">${esc(cName(ci,cj))} ↩</button>`:'').join('');
+  return list?`<div class="row-actions" style="flex-basis:100%;grid-column:1/-1"><span class="hint">Removed from case studies:</span>${list}</div>`:'';
+}
 async function renderCases(){
   const run=++caseRun; let files=[], failed='';
   try{ files=await listCaseFiles(); }catch(e){ failed=e.message; }
   if(run!==caseRun) return;
   caseFiles=files;
   document.getElementById('cases').innerHTML='<div class="section-title">Case studies by company</div>'+(failed?'<p class="hint">Could not load files: '+esc(failed)+'</p>':'')+companies.map((c,ci)=>
-    `<div class="card-block" style="border-left:4px solid ${c.color}"><h3>${esc(c.name)} <span class="hint">(${liveCount(c)} clients)</span></h3>`+
+    `<div class="card-block" style="border-left:4px solid ${c.color}"><h3>${esc(c.name)} <span class="hint">(${c.clients.filter((x,cj)=>!isDel(ci,cj)&&!caseHidden(ci,cj)).length} clients)</span></h3>`+
     c.clients.map((cl,cj)=>{
-      if(isDel(ci,cj)) return '';
+      if(isDel(ci,cj)||caseHidden(ci,cj)) return '';
       const key=`${ci}-${cj}`, link=effectiveValue(cl,getFieldOverrides(ci,cj),'caseStudy');
       return `<div class="cs-row"><b>${esc(cName(ci,cj))}</b><div class="row-actions" style="margin:0">
         ${link?`<a href="${att(link)}" target="_blank">Link ↗</a>`:''}
         ${files.map((f,i)=>f.client===key?`<span class="chip"><a href="#" onclick="openCaseFile(${i});return false">${esc(f.name)}</a><button class="icon-btn" title="Delete file" onclick="deleteCaseFile(${i})">✕</button></span>`:'').join('')}
-        <label class="btn-back" style="margin:0">+ Add file<input type="file" multiple hidden onchange="addCaseFile('${key}',this)"></label><button class="icon-btn" title="Delete client" onclick="deleteClient(${ci},${cj})">✕</button></div></div>`;
-    }).join('')+'</div>').join('');
+        <label class="btn-back" style="margin:0">+ Add file<input type="file" multiple hidden onchange="addCaseFile('${key}',this)"></label><button class="icon-btn" title="Remove from case studies" onclick="hideCase(${ci},${cj})">✕</button></div></div>`;
+    }).join('')+removedCases(c,ci)+'</div>').join('');
 }
 
 // ---- team -> client profile ----
@@ -1531,7 +1542,7 @@ if(sessionStorage.getItem('cloud:skip')){ sessionStorage.removeItem('cloud:skip'
 const URL_='https://wlbsbbmilwrxnpvfughl.supabase.co', KEY='sb_publishable_SZU--UC1esMKR7ttjRUrjw_tEl41kMj';
 const P=Storage.prototype, rawSet=P.setItem, rawDel=P.removeItem, L=localStorage;
 // only this app's keys are synced: other pages can share the same browser origin
-const mine=k=>/^(addedClients:|fields:|taskstatus:|addedTasks:|tasknote:|taskedit:|mstats:|reportFolders:|deleted:|ops:|teamMembers$|teamAssignments$|targetMonthNames$|monthlyTargets$)/.test(k);
+const mine=k=>/^(addedClients:|fields:|taskstatus:|addedTasks:|tasknote:|taskedit:|mstats:|reportFolders:|deleted:|caseHidden:|ops:|teamMembers$|teamAssignments$|targetMonthNames$|monthlyTargets$)/.test(k);
 const read=(k,d)=>{ try{ return JSON.parse(L.getItem(k))??d; }catch(e){ return d; } };
 const put=(k,v)=>rawSet.call(L,k,v);
 const ok=r=>{ if(r.error) throw r.error; return r.data; };
